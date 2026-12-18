@@ -1,0 +1,16 @@
+[Unit]
+Description=Christian Shorts automation
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=shorts
+WorkingDirectory=/opt/shorts
+EnvironmentFile=/etc/shorts.env
+ExecStart=/usr/bin/python3 -m shorts serve --host 127.0.0.1 --port 8080
+Restart=always
+RestartSec=5
+# Starts on boot via: systemctl enable --now shorts
+
+[Install]
+WantedBy=multi-user.target

@@ -2,3 +2,6 @@ edge-tts==7.2.3
 openai>=1.68.0,<3.0.0
 runwayml
 requests>=2.31.0
+# Shorts pipeline (optional, only needed on the server that transcribes):
+# faster-whisper>=1.0   # local transcription
+# yt-dlp                # only for sources you own / have permission for

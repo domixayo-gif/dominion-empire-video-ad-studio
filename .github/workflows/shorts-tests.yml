@@ -1,0 +1,16 @@
+name: Shorts tests
+on:
+  push:
+    paths: ["shorts/**", "tests/**", ".github/workflows/shorts-tests.yml"]
+  pull_request:
+    paths: ["shorts/**", "tests/**"]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
+      - run: pip install pytest requests
+      - run: python -m pytest tests -q
