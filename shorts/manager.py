@@ -9,6 +9,7 @@ from pathlib import Path
 from . import discovery, qa, render, rights, segmenter, transcribe
 from .config import data_dir
 from .db import day_start
+from .analytics import PLATFORM_ANALYTICS, AnalyticsCollector, snapshot_summary
 from .publishers.base import AuthError, QuotaError
 
 
@@ -20,6 +21,7 @@ class Services:
     discover: callable = discovery.run_discovery
     render_clip: callable = render.render_clip
     notify_webhook: callable = None
+    youtube_analytics: object = None   # YouTubeAnalytics client; None disables snapshots
     now: callable = time.time
 
 
@@ -132,9 +134,9 @@ class Manager:
             ok, notes, digest, dur = qa.check_video(path, c["text"], cfg, self.store)
             state = "approved" if ok else "rejected"
             self.store.q("INSERT OR IGNORE INTO videos(source_id,start,end,path,sha256,text,hook,title,description,hashtags,"
-                         "category,duration,state,qa_notes,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                         "category,duration,state,qa_notes,created,config_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                          (src["id"], c["start"], c["end"], str(path), digest, c["text"], meta["hook"], meta["title"],
-                          meta["description"], meta["hashtags"], meta["category"], dur, state, "; ".join(notes), self.svc.now()))
+                          meta["description"], meta["hashtags"], meta["category"], dur, state, "; ".join(notes), self.svc.now(), self.store.config_version()))
             made += ok
         self.store.q("UPDATE sources SET processed=1, error=NULL WHERE id=?", (src["id"],))
 
@@ -175,8 +177,8 @@ class Manager:
             self.store.q("UPDATE publications SET state=?,error=?,scheduled_for=?,updated=? WHERE id=?",
                          (st, f"{type(e).__name__}: {e}"[:400], now + delay, now, pub["id"]))
             return
-        self.store.q("UPDATE publications SET state='published',remote_id=?,error=NULL,updated=? WHERE id=?",
-                     (str(remote), now, pub["id"]))
+        self.store.q("UPDATE publications SET state='published',remote_id=?,error=NULL,updated=?,published_at=? WHERE id=?",
+                     (str(remote), now, now, pub["id"]))
 
     def _alert(self, msg):
         self.store.notify(msg)
@@ -197,6 +199,11 @@ class Manager:
                              " VALUES(?,?,?,?,?,?,?,?,?)", (pub["id"], self.svc.now(), m.get("views"), m.get("watch_time"),
                              m.get("retention"), m.get("likes"), m.get("comments"), m.get("shares"), m.get("followers")))
 
+    def collect_analytics(self):
+        if not self.svc.youtube_analytics:
+            return {"stopped": "not_configured"}
+        return AnalyticsCollector(self.store, self.svc.youtube_analytics, self.svc.now, self.svc.notify_webhook).run()
+
     # ---------- status for dashboard
     def status(self):
         s, now = self.store, self.svc.now()
@@ -215,6 +222,7 @@ class Manager:
                              c("SELECT COUNT(*) n FROM publications WHERE state='scheduled'"),
             "failed_jobs": c("SELECT COUNT(*) n FROM jobs WHERE state='failed'") +
                            c("SELECT COUNT(*) n FROM publications WHERE state='failed'"),
+            "analytics": {**PLATFORM_ANALYTICS, "youtube_status": snapshot_summary(s)},
             "platforms": {p: {"connected": p in self.svc.publishers and self.svc.publishers[p].connected(),
                               **{st: c("SELECT COUNT(*) n FROM publications WHERE platform=? AND state=?", (p, st))
                                  for st in ("scheduled", "uploading", "published", "failed", "needs_reconnect")}}

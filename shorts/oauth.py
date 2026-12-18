@@ -10,7 +10,8 @@ from .publishers.base import Tokens
 
 PROVIDERS = {
     "youtube": {"auth": "https://accounts.google.com/o/oauth2/v2/auth", "token": "https://oauth2.googleapis.com/token",
-                "scope": "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly",
+                "scope": "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly "
+                         "https://www.googleapis.com/auth/yt-analytics.readonly",
                 "id": "GOOGLE_CLIENT_ID", "secret": "GOOGLE_CLIENT_SECRET", "idparam": "client_id",
                 "extra": {"access_type": "offline", "prompt": "consent"}},
     "tiktok": {"auth": "https://www.tiktok.com/v2/auth/authorize/", "token": "https://open.tiktokapis.com/v2/oauth/token/",
@@ -46,6 +47,8 @@ def finish(state, code, redirect_uri, http=requests):
     tok = j.get("access_token") or j["data"]["access_token"]
     t = {"access_token": tok, "refresh_token": j.get("refresh_token"),
          "expires_at": time.time() + int(j.get("expires_in", 3600))}
+    if j.get("scope"):
+        t["scope"] = j["scope"]          # lets the analytics client detect a missing scope before calling the API
     if provider == "meta":
         _meta_accounts(tok, t, http)
         for name in ("facebook", "instagram"):

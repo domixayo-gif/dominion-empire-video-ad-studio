@@ -22,6 +22,16 @@ DEFAULTS = {
     "max_weight_step": 0.2,               # a config version may move a weight by at most 20%
     "category_weights": {},
     "duration_weights": {},
+    # --- analytics / learning data-quality gates
+    "analytics_ages_days": [3, 7, 14, 30],  # dated snapshot points after publication
+    "analytics_delay_days": 2,              # YouTube Analytics reports lag ~2 days; younger data is not trusted
+    "analytics_max_per_run": 50,
+    "analytics_retention_min_views": 100,   # only ask for the retention curve when there is something to show
+    "learning_min_age_days": 7,              # only snapshots at/after this age feed learning
+    "learning_min_views": 50,                # per video
+    "min_sources": 3,                        # distinct source videos per group (avoid one-sermon bias)
+    "max_single_video_view_share": 0.5,      # a group dominated by one video is not trusted
+    "learning_objective": "engagement",     # engagement | retention (avg view percentage)
     "discovery_queries": ["sermon", "bible teaching", "christian testimony", "prayer"],
 }
 

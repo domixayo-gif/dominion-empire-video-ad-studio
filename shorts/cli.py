@@ -12,6 +12,7 @@ from .db import Store
 from .manager import Manager, Services
 from .publishers import default_publishers
 from . import learning
+from .youtube_analytics import YouTubeAnalytics
 
 
 def build(path=None):
@@ -21,7 +22,7 @@ def build(path=None):
     if hook:
         import requests
         notify = lambda m: requests.post(hook, json={"text": m}, timeout=10)
-    return Manager(store, Services(publishers=default_publishers(), notify_webhook=notify))
+    return Manager(store, Services(publishers=default_publishers(), notify_webhook=notify, youtube_analytics=YouTubeAnalytics()))
 
 
 def serve(mgr, host, port, tick=30):
@@ -38,6 +39,7 @@ def serve(mgr, host, port, tick=30):
                 mgr.run_jobs()
                 if time.time() - last_metrics > 6 * 3600:
                     mgr.collect_metrics()
+                    mgr.collect_analytics()
                     learning.propose_update(mgr.store)
                     last_metrics = time.time()
             except Exception as e:  # noqa: BLE001 - keep the service alive

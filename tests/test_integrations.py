@@ -4,7 +4,7 @@ import urllib.request
 
 import pytest
 
-from shorts import learning, oauth
+from shorts import oauth
 from shorts.config import DEFAULTS
 from shorts.dashboard import make_server
 from shorts.publishers.base import AuthError, QuotaError, Tokens
@@ -124,31 +124,7 @@ def test_oauth_state_and_token_storage(tokdir):
 
 
 # ---- learning
-def views_off(store, sid):
-    return store.one("SELECT COUNT(*) n FROM videos WHERE source_id=?", (sid,))["n"] * 1000
-
-
-def _seed_metrics(store, cat, n, views, likes):
-    s = store.add_source(f"s-{cat}", license="owned", owner="o", evidence="e", status="approved")
-    for i in range(n):
-        v = store.q("INSERT INTO videos(source_id,start,end,category,duration,hook,state) VALUES(?,?,?,?,?,?,?)",
-                    (s["id"], i + views_off(store, s["id"]), i + 20 + views_off(store, s["id"]), cat, 25, "h.", "approved")).lastrowid
-        p = store.q("INSERT INTO publications(video_id,platform,state) VALUES(?,?,?)", (v, "youtube", "published")).lastrowid
-        store.q("INSERT INTO metrics(publication_id,fetched,views,likes,comments,shares) VALUES(?,?,?,?,?,?)", (p, 1, views, likes, 0, 0))
-
-
-def test_learning_needs_enough_data_and_is_bounded(env):
-    store = env[0]
-    _seed_metrics(store, "prayer", 3, 1000, 500)          # a "viral" group, tiny sample
-    _seed_metrics(store, "hope", 3, 1000, 10)
-    assert learning.propose_update(store) == {}            # under min_samples -> no change
-    v0 = store.one("SELECT COUNT(*) n FROM config_versions")["n"]
-    _seed_metrics(store, "prayer", 25, 1000, 300)
-    _seed_metrics(store, "hope", 25, 1000, 10)
-    ch = learning.propose_update(store)
-    w = ch["category_weights"]
-    assert w["prayer"] > w["hope"] and max(w.values()) <= 1.2 and min(w.values()) >= 0.8   # one step, bounded
-    assert store.one("SELECT COUNT(*) n FROM config_versions")["n"] == v0 + 1                # versioned
+# learning is covered in tests/test_analytics.py (reads dated YouTube Analytics snapshots)
 
 
 # ---- dashboard

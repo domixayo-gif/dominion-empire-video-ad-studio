@@ -28,8 +28,8 @@ ctl.innerHTML=['start','stop','pause','resume','retry'].map(a=>`<button onclick=
 ` target <input id=tg size=4 value=${s.target}><button onclick="post('set_target',{value:+tg.value})">set</button> ${s.stopped?'<b class=bad>STOPPED</b>':s.paused?'<b class=bad>PAUSED</b>':'<b class=ok>RUNNING</b>'}`;
 const k={sources_discovered:'Sources',sources_pending_approval:'Pending approval',generated_today:'Generated today',approved_today:'Approved today',published_today:'Published today',queue_waiting:'Waiting',failed_jobs:'Failed'};
 s_=Object.entries(k).map(([a,b])=>`<div class=c>${b}<b>${s[a]}</b></div>`).join('')+`<div class=c>Progress<b>${s.approved_today}/${s.target}</b></div>`;document.getElementById('s').innerHTML=s_;
-p.innerHTML='<tr><th>Platform<th>Account<th>Scheduled<th>Published<th>Failed<th>Reconnect<th></tr>'+Object.entries(s.platforms).map(([n,v])=>
-`<tr><td>${n}<td class=${v.connected?'ok':'bad'}>${v.connected?'connected':'not connected'}<td>${v.scheduled}<td>${v.published}<td>${v.failed}<td>${v.needs_reconnect}<td>`+
+p.innerHTML='<tr><th>Platform<th>Account<th>Analytics<th>Scheduled<th>Published<th>Failed<th>Reconnect<th></tr>'+Object.entries(s.platforms).map(([n,v])=>
+`<tr><td>${n}<td class=${v.connected?'ok':'bad'}>${v.connected?'connected':'not connected'}<td>${s.analytics[n].available?'available':'unavailable'}<td>${v.scheduled}<td>${v.published}<td>${v.failed}<td>${v.needs_reconnect}<td>`+
 (v.connected?`<button onclick="post('disconnect',{platform:'${n}'})">disconnect</button>`:`<a href="/oauth/start/${n=='facebook'||n=='instagram'?'meta':n}">connect</a>`)).join('');
 h.textContent=JSON.stringify(await get('/api/health'),null,1);
 const so=await get('/api/sources');src.innerHTML='<tr><th>Title<th>Licence<th>Owner<th>Status<th>Evidence<th></tr>'+so.map(r=>`<tr><td><a href="${esc(r.url)}" target=_blank>${esc(r.title||r.url)}</a><td>${esc(r.license)}<td>${esc(r.owner)}<td>${r.status}${r.error?' <span class=bad>'+esc(r.error)+'</span>':''}<td>${esc(r.evidence)}<td>`+
@@ -80,7 +80,10 @@ def make_server(manager, host="127.0.0.1", port=8080, token=None, base_url=None)
             if u.path == "/api/videos":
                 return self._send(200, store.all("SELECT id,hook,category,duration,state,qa_notes FROM videos ORDER BY id DESC LIMIT 100"))
             if u.path == "/api/analytics":
-                return self._send(200, learning.analyse(store, store.config())[0])
+                ev = learning.evaluate(store)
+                return self._send(200, {"learning_ready": ev["ready"], "blocked_reasons": ev["reasons"][:20],
+                                        "report": ev["report"], "platform_analytics": ev["platforms"],
+                                        "youtube": manager.status()["analytics"]["youtube_status"]})
             if u.path == "/api/notifications":
                 return self._send(200, store.all("SELECT * FROM notifications ORDER BY id DESC LIMIT 50"))
             if u.path.startswith("/oauth/start/"):

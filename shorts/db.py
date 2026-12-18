@@ -32,6 +32,18 @@ CREATE TABLE IF NOT EXISTS metrics(
   retention REAL, likes REAL, comments REAL, shares REAL, followers REAL);
 CREATE TABLE IF NOT EXISTS config_versions(
   version INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL, reason TEXT, created REAL);
+CREATE TABLE IF NOT EXISTS analytics_snapshots(
+  id INTEGER PRIMARY KEY, platform TEXT NOT NULL, publication_id INTEGER NOT NULL, remote_id TEXT,
+  video_id INTEGER, source_id INTEGER, clip_start REAL, clip_end REAL,
+  video_config_version INTEGER, snapshot_config_version INTEGER,
+  age_bucket INTEGER NOT NULL, age_days INTEGER, snapshot_date TEXT NOT NULL, fetched REAL,
+  window_start TEXT, window_end TEXT,
+  status TEXT NOT NULL,            -- ok|partial|no_data|delayed|error
+  views REAL, watch_minutes REAL, avg_view_duration_s REAL, avg_view_pct REAL,
+  likes REAL, comments REAL, shares REAL, subs_gained REAL,   -- NULL = not reported (never 0)
+  retention_status TEXT NOT NULL DEFAULT 'not_requested',    -- available|unavailable|not_requested
+  retention_json TEXT, note TEXT, attempts INTEGER NOT NULL DEFAULT 1,
+  UNIQUE(publication_id, age_bucket));
 CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS accounts(platform TEXT PRIMARY KEY, status TEXT, detail TEXT, updated REAL);
 CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY, created REAL, message TEXT);
@@ -50,6 +62,20 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.executescript(SCHEMA)
+        self._migrate()
+
+    def _migrate(self):
+        """Additive migrations so databases created by earlier versions keep working."""
+        have = lambda t: {r["name"] for r in self.all(f"PRAGMA table_info({t})")}
+        if "config_version" not in have("videos"):
+            self.db.execute("ALTER TABLE videos ADD COLUMN config_version INTEGER")
+        if "published_at" not in have("publications"):
+            self.db.execute("ALTER TABLE publications ADD COLUMN published_at REAL")
+            self.db.execute("UPDATE publications SET published_at=updated WHERE state='published'")
+
+    def config_version(self):
+        r = self.one("SELECT MAX(version) v FROM config_versions")
+        return (r or {}).get("v") or 0
 
     # -- helpers
     def q(self, sql, args=()):
