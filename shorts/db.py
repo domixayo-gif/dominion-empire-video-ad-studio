@@ -65,13 +65,21 @@ class Store:
         self._migrate()
 
     def _migrate(self):
-        """Additive migrations so databases created by earlier versions keep working."""
+        """Additive, idempotent migrations in one transaction. Never drops or rewrites existing rows except the
+        published_at backfill (from the existing 'updated' time, only where it is NULL)."""
         have = lambda t: {r["name"] for r in self.all(f"PRAGMA table_info({t})")}
-        if "config_version" not in have("videos"):
-            self.db.execute("ALTER TABLE videos ADD COLUMN config_version INTEGER")
-        if "published_at" not in have("publications"):
-            self.db.execute("ALTER TABLE publications ADD COLUMN published_at REAL")
-            self.db.execute("UPDATE publications SET published_at=updated WHERE state='published'")
+        with self.lock:
+            self.db.execute("BEGIN IMMEDIATE")
+            try:
+                if "config_version" not in have("videos"):
+                    self.db.execute("ALTER TABLE videos ADD COLUMN config_version INTEGER")   # NULL = unknown (old rows)
+                if "published_at" not in have("publications"):
+                    self.db.execute("ALTER TABLE publications ADD COLUMN published_at REAL")
+                self.db.execute("UPDATE publications SET published_at=updated WHERE state='published' AND published_at IS NULL")
+                self.db.execute("COMMIT")
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
 
     def config_version(self):
         r = self.one("SELECT MAX(version) v FROM config_versions")

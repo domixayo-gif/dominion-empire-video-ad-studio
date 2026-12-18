@@ -35,7 +35,13 @@ class AHttp:
     """Fake Analytics API. handler(params) -> R. Records calls."""
 
     def __init__(self, handler):
-        self.handler, self.calls = handler, []
+        self.handler, self.calls, self.token_posts = handler, [], []
+        self.token_response = R(js={"access_token": "refreshed", "expires_in": 3600})
+
+    def post(self, url, data=None, timeout=None, **kw):
+        assert url == "https://oauth2.googleapis.com/token"
+        self.token_posts.append(data)
+        return self.token_response
 
     def get(self, url, params=None, headers=None, timeout=None):
         assert "youtubeanalytics.googleapis.com" in url and params["ids"] == "channel==MINE"
@@ -102,18 +108,18 @@ def test_successful_snapshot_with_lineage_and_retention(st, tokens):
     assert r["retention_status"] == "available" and len(json.loads(r["retention_json"])) == 3
     from datetime import datetime, timezone
     day = lambda t: datetime.fromtimestamp(t, timezone.utc).date().isoformat()
-    assert (r["window_start"], r["window_end"], r["snapshot_date"]) == (day(T0), day(T0 + 8 * DAY), day(T0 + 8 * DAY))
+    assert (r["window_start"], r["window_end"], r["snapshot_date"]) == (day(T0), day(T0 + 5 * DAY), day(T0 + 8 * DAY))   # window ends at today-3 (complete days)
 
 
 def test_dated_snapshots_accumulate_over_time(st, tokens):
     clock = Clock()
     seed(st)
     c, _ = collector(st, good, clock)
-    for days in (3, 7, 14, 30, 31):
+    for days in (5, 7, 14, 30, 31):
         clock.t = T0 + days * DAY
         c.run()
     rows = st.all("SELECT age_bucket, snapshot_date FROM analytics_snapshots ORDER BY age_bucket")
-    assert [r["age_bucket"] for r in rows] == [3, 7, 14, 30]       # history kept, one per bucket
+    assert [r["age_bucket"] for r in rows] == [5, 7, 14, 30]       # history kept, one per bucket
     assert len({r["snapshot_date"] for r in rows}) == 4
     n = len(c.client.http.calls)
     c.run()
@@ -186,7 +192,7 @@ def test_http_401_flags_account_and_alerts_once_per_day(st, tokens):
     sent = []
     c, http = collector(st, lambda p: R(401, text="unauthorized"), clock, notify=sent.append)
     s = c.run()
-    assert s["stopped"] == "auth" and len(http.calls) == 1            # stops, does not spam the API
+    assert s["stopped"] == "auth" and len(http.calls) == 2 and len(http.token_posts) == 1   # one forced refresh+retry, then stop
     assert st.one("SELECT status FROM accounts WHERE platform='youtube_analytics'")["status"] == "needs_reconnect"
     c.run()
     assert len(st.all("SELECT * FROM notifications")) == 1 and len(sent) == 1
@@ -263,12 +269,13 @@ def test_other_platforms_marked_unavailable():
 
 
 # ---------- learning gates
-def snap(store, cat, n, views=1000, likes=10, comments=0, shares=0, sources=5, bucket=7, status="ok", pct=60.0, dur=25, platform="youtube"):
+def snap(store, cat, n, views=1000, likes=10, comments=0, shares=0, sources=5, bucket=7, status="ok", pct=60.0, dur=25, platform="youtube", age_days=None):
     srcs = [store.add_source(f"{cat}-{status}-{platform}-{i}-{time.time_ns()}", license="owned", owner="o", evidence="e", status="approved") for i in range(sources)]
     for i in range(n):
         p, v, _ = seed(store, f"{cat}{time.time_ns()}", source=srcs[i % sources], start=i * 100 + len(store.all("SELECT 1 FROM videos")) * 10000, cat=cat, dur=dur)
-        store.q("INSERT INTO analytics_snapshots(platform,publication_id,video_id,source_id,age_bucket,snapshot_date,status,views,likes,comments,shares,avg_view_pct) "
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", (platform, p, v, srcs[i % sources]["id"], bucket, "2027-01-20", status, views, likes, comments, shares, pct))
+        store.q("INSERT INTO analytics_snapshots(platform,publication_id,video_id,source_id,age_bucket,age_days,snapshot_date,status,views,likes,comments,shares,avg_view_pct) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", (platform, p, v, srcs[i % sources]["id"], bucket, age_days if age_days is not None else bucket,
+                                                       "2027-01-20", status, views, likes, comments, shares, pct))
 
 
 def test_learning_blocked_until_sample_size_and_reports_why(st):

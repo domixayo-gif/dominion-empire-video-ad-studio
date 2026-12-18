@@ -26,8 +26,12 @@ class Tokens:
         return json.loads(self.path.read_text())
 
     def save(self, data):
-        self.path.write_text(json.dumps(data))
-        os.chmod(self.path, 0o600)
+        """Atomic write, created 0600 (no window where the file is world-readable; no torn reads)."""
+        tmp = self.path.with_suffix(".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(data))
+        os.replace(tmp, self.path)
 
     def exists(self):
         return self.path.exists()
@@ -49,9 +53,9 @@ class Publisher:
     def connected(self):
         return self.tokens.exists()
 
-    def access_token(self):
+    def access_token(self, force_refresh=False):
         t = self.tokens.load()
-        if t.get("expires_at") and t["expires_at"] - 60 < time.time():
+        if force_refresh or (t.get("expires_at") and t["expires_at"] - 60 < time.time()):
             t = self.refresh(t)
         return t["access_token"]
 

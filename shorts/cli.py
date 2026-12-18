@@ -25,25 +25,42 @@ def build(path=None):
     return Manager(store, Services(publishers=default_publishers(), notify_webhook=notify, youtube_analytics=YouTubeAnalytics()))
 
 
+def _safe(label, fn):
+    try:
+        return fn()
+    except Exception as e:  # noqa: BLE001 - a failing side task must never stop production/publishing
+        print(f"{label} error: {type(e).__name__}: {e}", file=sys.stderr, flush=True)
+
+
+def maintenance(mgr, every=6 * 3600):
+    """Slow side tasks. Each step is isolated and its 'last run' stamp is saved even on failure, so a broken
+    step can neither crash the loop nor be retried every 30 seconds (which would burn API quota)."""
+    now = time.time()
+    if now - float(mgr.store.get("last_maintenance", 0) or 0) < every:
+        return
+    mgr.store.put("last_maintenance", now)
+    _safe("metrics", mgr.collect_metrics)
+    _safe("analytics", mgr.collect_analytics)
+    _safe("learning", lambda: learning.propose_update(mgr.store))
+
+
 def serve(mgr, host, port, tick=30):
     mgr.store.recover()          # crash recovery before anything else
     srv = make_server(mgr, host, port)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    last_metrics = 0
+    # Analytics/metrics/learning run in their own thread: a slow or hanging Google call can never delay publishing.
+    def side():
+        while True:
+            if mgr.store.get("stopped") != "1":
+                _safe("maintenance", lambda: maintenance(mgr))
+            time.sleep(60)
+    threading.Thread(target=side, daemon=True).start()
     print(f"dashboard on http://{host}:{port}", flush=True)
     while True:
         mgr.store.put("last_tick", time.time())
         if mgr.store.get("stopped") != "1":
-            try:
-                mgr.tick()
-                mgr.run_jobs()
-                if time.time() - last_metrics > 6 * 3600:
-                    mgr.collect_metrics()
-                    mgr.collect_analytics()
-                    learning.propose_update(mgr.store)
-                    last_metrics = time.time()
-            except Exception as e:  # noqa: BLE001 - keep the service alive
-                print("tick error:", e, file=sys.stderr, flush=True)
+            _safe("tick", mgr.tick)
+            _safe("jobs", mgr.run_jobs)
         time.sleep(tick)
 
 

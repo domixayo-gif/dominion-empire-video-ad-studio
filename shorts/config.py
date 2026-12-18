@@ -23,11 +23,16 @@ DEFAULTS = {
     "category_weights": {},
     "duration_weights": {},
     # --- analytics / learning data-quality gates
-    "analytics_ages_days": [3, 7, 14, 30],  # dated snapshot points after publication
-    "analytics_delay_days": 2,              # YouTube Analytics reports lag ~2 days; younger data is not trusted
+    "analytics_ages_days": [5, 7, 14, 30],  # dated snapshot points after publication
+    "analytics_delay_days": 3,              # official docs: 48-72h latency. Reports end at today - delay (complete days only)
+    "analytics_max_seconds": 120,           # wall-clock budget per collection run
+    "learning_age_bucket": 7,                # every video is judged at the SAME age
+    "learning_max_age_slack_days": 3,        # ... and a late snapshot (age > bucket + slack) is not comparable
+    "min_data_coverage": 0.7,                # qualifying / all snapshots in a group (guards survivorship bias)
+    "learning_min_new_videos": 20,           # new evidence required before another update
+    "learning_cooldown_days": 7,
     "analytics_max_per_run": 50,
     "analytics_retention_min_views": 100,   # only ask for the retention curve when there is something to show
-    "learning_min_age_days": 7,              # only snapshots at/after this age feed learning
     "learning_min_views": 50,                # per video
     "min_sources": 3,                        # distinct source videos per group (avoid one-sermon bias)
     "max_single_video_view_share": 0.5,      # a group dominated by one video is not trusted

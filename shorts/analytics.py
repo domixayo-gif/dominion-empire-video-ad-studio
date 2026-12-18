@@ -6,7 +6,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from .publishers.base import AuthError, QuotaError
-from .youtube_analytics import AnalyticsUnavailable
+from .youtube_analytics import AnalyticsUnavailable, ApiNotEnabled
 
 PLATFORM_ANALYTICS = {
     "youtube": {"available": True, "metrics": "views, watch time, avg view duration, avg view %, likes, comments, "
@@ -56,29 +56,45 @@ class AnalyticsCollector:
         if self.now() < until:
             summary["stopped"] = "quota_backoff"
             return summary
+        started = time.monotonic()
         for item in self.due(cfg)[: cfg["analytics_max_per_run"]]:
+            if time.monotonic() - started > cfg["analytics_max_seconds"]:
+                summary["stopped"] = "time_budget"      # never hog the worker; remaining items wait for the next run
+                break
             try:
                 status = self._snapshot(item, cfg)
             except AuthError as e:
-                self._account_alert(str(e))
+                self._account_alert(str(e), "needs_reconnect")
                 summary["stopped"] = "auth"
+                break
+            except ApiNotEnabled as e:
+                self._account_alert(str(e), "api_not_enabled")
+                summary["stopped"] = "api_not_enabled"
                 break
             except QuotaError:
                 self.store.put("analytics_backoff_until", self.now() + 6 * 3600)
                 summary["stopped"] = "quota"
                 break
             except Exception as e:  # noqa: BLE001 - network/5xx: record, continue, retry next run
-                self._write(item, cfg, "error", {}, note=f"{type(e).__name__}: {e}"[:300])
                 status = "error"
+                try:
+                    self._write(item, cfg, "error", {}, note=f"{type(e).__name__}: {e}"[:300])
+                except Exception:  # noqa: BLE001 - even a failed note must not abort the run
+                    pass
             summary["attempted"] += 1
             summary[status] += 1
+            if status in ("ok", "partial"):
+                self.store.q("DELETE FROM accounts WHERE platform='youtube_analytics'")
         return summary
 
     def _snapshot(self, item, cfg):
-        if item["age"] < cfg["analytics_delay_days"]:
-            self._write(item, cfg, "delayed", {}, note="younger than analytics_delay_days; not requested")
+        # Official docs: 48-72h latency; the API silently truncates to the last fully processed day.
+        # Ask only for complete days (today - delay) so every snapshot covers a comparable, finished window.
+        end_day = _d(self.now()) - timedelta(days=cfg["analytics_delay_days"])
+        if end_day < item["pub_day"]:
+            self._write(item, cfg, "delayed", {}, note="no fully processed day yet; not requested")
             return "delayed"
-        start, end = item["pub_day"].isoformat(), _d(self.now()).isoformat()
+        start, end = item["pub_day"].isoformat(), end_day.isoformat()
         totals = self.client.video_totals(item["remote_id"], start, end)
         if totals is None:
             self._write(item, cfg, "no_data", {}, note="API returned no rows (not yet reported, or no views)")
@@ -110,12 +126,12 @@ class AnalyticsCollector:
              item["config_version"], self.store.config_version(), item["bucket"], item["age"], today, self.now(),
              window[0], window[1], status, *vals, rstatus, retention, note))
 
-    def _account_alert(self, msg):
+    def _account_alert(self, msg, status="needs_reconnect"):
         row = self.store.one("SELECT updated FROM accounts WHERE platform='youtube_analytics'")
         now = self.now()
-        self.store.q("INSERT INTO accounts(platform,status,detail,updated) VALUES('youtube_analytics','needs_reconnect',?,?) "
-                     "ON CONFLICT(platform) DO UPDATE SET status='needs_reconnect',detail=excluded.detail,updated=excluded.updated",
-                     (msg, now))
+        self.store.q("INSERT INTO accounts(platform,status,detail,updated) VALUES('youtube_analytics',?,?,?) "
+                     "ON CONFLICT(platform) DO UPDATE SET status=excluded.status,detail=excluded.detail,updated=excluded.updated",
+                     (status, msg, now))
         if not row or now - row["updated"] > 86400:   # at most one alert per day
             self.store.notify(f"YouTube Analytics unavailable: {msg}")
             if self.notify:
